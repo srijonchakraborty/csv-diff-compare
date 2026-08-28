@@ -1,0 +1,1165 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>CSV Diff — Source vs New</title>
+<style>
+  :root{
+    --bg: #0f1417;
+    --panel: #161d22;
+    --panel-2: #1c252b;
+    --line: #2a343b;
+    --text: #dce4e8;
+    --muted: #7c8b93;
+    --accent: #4fd1a5;
+    --accent-dim: #2c6b52;
+    --added: #4fd1a5;
+    --added-bg: rgba(79,209,165,0.08);
+    --changed: #e8b446;
+    --changed-bg: rgba(232,180,70,0.08);
+    --removed: #e2685f;
+    --removed-bg: rgba(226,104,95,0.08);
+    --mono: "SF Mono", "Cascadia Code", Consolas, "Roboto Mono", monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif;
+  }
+  *{box-sizing:border-box;}
+  body{
+    margin:0; background:var(--bg); color:var(--text);
+    font-family:var(--sans); font-size:14px; line-height:1.5;
+    min-height:100vh;
+  }
+  header{
+    padding:28px 32px 20px; border-bottom:1px solid var(--line);
+    display:flex; align-items:baseline; justify-content:space-between; flex-wrap:wrap; gap:8px;
+  }
+  header h1{
+    font-size:19px; font-weight:650; margin:0; letter-spacing:-0.01em;
+    display:flex; align-items:center; gap:10px;
+  }
+  header h1 .dot{width:8px;height:8px;border-radius:50%;background:var(--accent);display:inline-block;}
+  header p{margin:4px 0 0; color:var(--muted); font-size:12.5px;}
+
+  .layout{max-width:1180px; margin:0 auto; padding:24px 32px 60px;}
+
+  .upload-row{display:grid; grid-template-columns:1fr 1fr; gap:16px; margin-bottom:18px;}
+  @media(max-width:760px){.upload-row{grid-template-columns:1fr;}}
+
+  .drop{
+    background:var(--panel); border:1px dashed var(--line); border-radius:10px;
+    padding:18px; position:relative; transition:border-color .15s, background .15s;
+  }
+  .drop.drag{border-color:var(--accent); background:var(--panel-2);}
+  .drop-label{
+    font-size:11px; text-transform:uppercase; letter-spacing:.08em; color:var(--muted); font-weight:650;
+    display:flex; align-items:center; gap:6px; margin-bottom:10px;
+  }
+  .drop-label .tag{
+    font-size:9.5px; padding:1px 6px; border-radius:4px; letter-spacing:.04em;
+  }
+  .tag.src{background:rgba(120,140,255,.12); color:#9ab0ff;}
+  .tag.new{background:var(--added-bg); color:var(--accent);}
+
+  .file-btn-row{display:flex; align-items:center; gap:10px;}
+  .file-btn{
+    background:var(--panel-2); border:1px solid var(--line); color:var(--text);
+    padding:8px 14px; border-radius:7px; font-size:12.5px; cursor:pointer; font-weight:550;
+  }
+  .file-btn:hover{border-color:var(--accent);}
+  .file-name{font-size:12px; color:var(--muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; flex:1;}
+  .file-meta{margin-top:8px; font-size:11.5px; color:var(--muted);}
+  input[type=file]{display:none;}
+
+  .key-panel{
+    background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:16px 18px; margin-bottom:18px;
+    display:none;
+  }
+  .key-panel.show{display:block;}
+  .key-panel .drop-label{margin-bottom:12px;}
+  .key-cols{display:flex; flex-wrap:wrap; gap:8px;}
+  .chip{
+    border:1px solid var(--line); background:var(--panel-2); border-radius:20px;
+    padding:6px 12px 6px 10px; font-size:12px; cursor:pointer; user-select:none;
+    display:flex; align-items:center; gap:6px; color:var(--muted); transition:.12s;
+  }
+  .chip input{accent-color:var(--accent);}
+  .chip.on{border-color:var(--accent-dim); background:var(--added-bg); color:var(--text);}
+
+  .actions{display:flex; align-items:center; gap:12px; margin-bottom:24px; flex-wrap:wrap;}
+  .run-btn{
+    background:var(--accent); color:#0b1512; border:none; font-weight:650; font-size:13.5px;
+    padding:11px 22px; border-radius:8px; cursor:pointer; letter-spacing:.01em;
+  }
+  .run-btn:disabled{background:var(--panel-2); color:var(--muted); cursor:not-allowed;}
+  .run-btn:hover:not(:disabled){filter:brightness(1.08);}
+  .clear-btn{
+    background:transparent; color:var(--muted); border:1px solid var(--line); font-weight:600; font-size:12.5px;
+    padding:10px 16px; border-radius:8px; cursor:pointer;
+  }
+  .clear-btn:hover{border-color:var(--removed); color:var(--removed);}
+  .hint{color:var(--muted); font-size:12px;}
+  .error{color:var(--removed); font-size:12.5px;}
+
+  .summary{display:none; gap:12px; margin-bottom:22px; flex-wrap:wrap;}
+  .summary.show{display:flex;}
+  .stat{
+    flex:1; min-width:140px; background:var(--panel); border:1px solid var(--line); border-radius:10px;
+    padding:14px 16px;
+  }
+  .stat .n{font-size:24px; font-weight:700; font-family:var(--mono);}
+  .stat .l{font-size:11px; text-transform:uppercase; letter-spacing:.07em; color:var(--muted); margin-top:2px;}
+  .stat.added .n{color:var(--added);}
+  .stat.changed .n{color:var(--changed);}
+  .stat.removed .n{color:var(--removed);}
+  .stat.same .n{color:var(--muted);}
+
+  .toolbar{display:none; align-items:center; gap:10px; margin-bottom:14px; flex-wrap:wrap;}
+  .toolbar.show{display:flex;}
+  .tabs{display:flex; gap:4px; background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:3px;}
+  .tab{
+    padding:7px 14px; border-radius:6px; font-size:12.5px; font-weight:600; color:var(--muted);
+    cursor:pointer; border:none; background:transparent;
+  }
+  .tab.active{background:var(--panel-2); color:var(--text);}
+  .tab .cnt{opacity:.7; font-weight:500; margin-left:5px;}
+  .search{
+    flex:1; min-width:180px; background:var(--panel); border:1px solid var(--line); color:var(--text);
+    padding:9px 12px; border-radius:8px; font-size:12.5px; outline:none;
+  }
+  .search:focus{border-color:var(--accent-dim);}
+  .export-btn{
+    background:var(--panel); border:1px solid var(--line); color:var(--text);
+    padding:9px 14px; border-radius:8px; font-size:12.5px; cursor:pointer; font-weight:550;
+  }
+  .export-btn:hover{border-color:var(--accent);}
+
+  .results{display:none;}
+  .results.show{display:block;}
+  table{width:100%; border-collapse:collapse; font-size:12.5px;}
+  thead th{
+    text-align:left; padding:9px 12px; font-size:10.5px; text-transform:uppercase; letter-spacing:.06em;
+    color:var(--muted); border-bottom:1px solid var(--line); position:sticky; top:0; background:var(--bg);
+  }
+  tbody tr{border-bottom:1px solid var(--line);}
+  tbody tr:hover{background:var(--panel);}
+  td{padding:9px 12px; vertical-align:top;}
+  td.key{font-family:var(--mono); color:var(--text); white-space:nowrap; font-size:12px;}
+  td.badge-cell{white-space:nowrap;}
+  .badge{
+    font-size:10px; font-weight:700; text-transform:uppercase; letter-spacing:.05em;
+    padding:3px 8px; border-radius:5px;
+  }
+  .badge.added{color:var(--added); background:var(--added-bg);}
+  .badge.changed{color:var(--changed); background:var(--changed-bg);}
+  .badge.removed{color:var(--removed); background:var(--removed-bg);}
+  .diffcol{font-size:11px; color:var(--muted); margin-bottom:2px; font-family:var(--mono);}
+  .diffline{margin-bottom:6px;}
+  .diffline:last-child{margin-bottom:0;}
+  .old-val{color:var(--removed); text-decoration:line-through; opacity:.75;}
+  .new-val{color:var(--added);}
+  .arrow{color:var(--muted); margin:0 4px;}
+  .empty-state{
+    text-align:center; padding:50px 20px; color:var(--muted); font-size:13px;
+  }
+  ::-webkit-scrollbar{height:8px; width:8px;}
+  ::-webkit-scrollbar-thumb{background:var(--line); border-radius:4px;}
+  .results-scroll{max-height:560px; overflow:auto; border:1px solid var(--line); border-radius:10px;}
+  tbody tr{cursor:pointer;}
+
+  /* ---- Modal ---- */
+  .modal-overlay{
+    display:none; position:fixed; inset:0; background:rgba(6,9,11,0.72);
+    align-items:center; justify-content:center; z-index:100; padding:24px;
+    backdrop-filter:blur(2px);
+  }
+  .modal-overlay.show{display:flex;}
+  .modal{
+    background:var(--panel); border:1px solid var(--line); border-radius:14px;
+    width:100%; max-width:900px; max-height:82vh; display:flex; flex-direction:column;
+    overflow:hidden;
+  }
+  .modal-head{
+    padding:18px 22px; border-bottom:1px solid var(--line);
+    display:flex; align-items:center; justify-content:space-between; gap:12px;
+  }
+  .modal-head .htitle{display:flex; align-items:center; gap:10px;}
+  .modal-head .hkey{font-family:var(--mono); font-size:14px; font-weight:650;}
+  .modal-close{
+    background:transparent; border:1px solid var(--line); color:var(--muted); border-radius:7px;
+    width:30px; height:30px; cursor:pointer; font-size:15px; line-height:1;
+  }
+  .modal-close:hover{border-color:var(--removed); color:var(--removed);}
+  .modal-cols{
+    display:grid; grid-template-columns:1fr 1fr; gap:0; overflow:auto;
+  }
+  .modal-col{padding:0;}
+  .modal-col-head{
+    position:sticky; top:0; background:var(--panel-2); padding:10px 22px; font-size:10.5px;
+    text-transform:uppercase; letter-spacing:.07em; font-weight:700; border-bottom:1px solid var(--line);
+    display:flex; align-items:center; gap:7px;
+  }
+  .modal-col-head.left{color:#9ab0ff;}
+  .modal-col-head.right{color:var(--accent);}
+  .modal-col-head .fname{
+    margin-left:auto; font-weight:500; font-size:11px; letter-spacing:0; text-transform:none;
+    color:var(--muted); font-family:var(--mono); max-width:260px; overflow:hidden;
+    text-overflow:ellipsis; white-space:nowrap; background:var(--bg); border:1px solid var(--line);
+    padding:3px 9px; border-radius:6px; cursor:default;
+  }
+  .modal-col:first-child{border-right:1px solid var(--line);}
+  .field-row{padding:14px 22px; border-bottom:1px solid var(--line);}
+  .field-row .flabel{font-size:10.5px; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); margin-bottom:5px;}
+  .field-row .fval{font-size:13px; white-space:pre-wrap; word-break:break-word;}
+  .field-row.diff .fval.old{color:var(--removed); background:var(--removed-bg); padding:6px 8px; border-radius:6px;}
+  .field-row.diff .fval.new{color:var(--added); background:var(--added-bg); padding:6px 8px; border-radius:6px;}
+  .field-row.missing .fval{color:var(--muted); font-style:italic;}
+
+  /* ---- Bulk action bar ---- */
+  .bulk-bar{
+    display:none; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:12px;
+    padding:10px 14px; background:var(--panel); border:1px solid var(--line); border-radius:9px;
+  }
+  .bulk-bar.show{display:flex;}
+  .bulk-bar .bl-label{font-size:11.5px; color:var(--muted); margin-right:2px;}
+  .bulk-btn{
+    background:var(--panel-2); border:1px solid var(--line); color:var(--text);
+    padding:6px 12px; border-radius:7px; font-size:11.5px; cursor:pointer; font-weight:600;
+  }
+  .bulk-btn:hover{border-color:var(--accent);}
+  .bulk-btn.danger:hover{border-color:var(--removed); color:var(--removed);}
+
+  /* ---- Inline resolution controls (table) ---- */
+  .res-cell{display:flex; flex-direction:column; gap:8px;}
+  .res-row-actions{display:flex; gap:6px; margin-bottom:2px;}
+  .mini-btn{
+    background:var(--panel-2); border:1px solid var(--line); color:var(--muted);
+    font-size:10.5px; font-weight:650; padding:4px 8px; border-radius:6px; cursor:pointer;
+    text-transform:uppercase; letter-spacing:.03em;
+  }
+  .mini-btn:hover{border-color:var(--accent); color:var(--text);}
+  .col-choice{margin-bottom:6px;}
+  .col-choice:last-child{margin-bottom:0;}
+  .col-choice .cc-label{font-size:10px; color:var(--muted); font-family:var(--mono); margin-bottom:3px; text-transform:uppercase; letter-spacing:.04em;}
+  .toggle-pair{display:flex; border:1px solid var(--line); border-radius:6px; overflow:hidden; width:fit-content;}
+  .toggle-opt{
+    padding:4px 10px; font-size:10.5px; font-weight:650; cursor:pointer; color:var(--muted);
+    background:var(--panel-2); border-right:1px solid var(--line);
+  }
+  .toggle-opt:last-child{border-right:none;}
+  .toggle-opt.sel-source.active{background:rgba(120,140,255,.16); color:#9ab0ff;}
+  .toggle-opt.sel-new.active{background:var(--added-bg); color:var(--accent);}
+  .toggle-opt.sel-keep.active{background:var(--added-bg); color:var(--accent);}
+  .toggle-opt.sel-drop.active{background:var(--removed-bg); color:var(--removed);}
+  .pending-tag{font-size:10px; color:var(--changed); font-weight:700; text-transform:uppercase; letter-spacing:.04em;}
+  .resolved-tag{font-size:10px; color:var(--muted); font-weight:600;}
+  .add-check{display:flex; align-items:center; gap:7px; cursor:pointer; font-size:12px; color:var(--text);}
+  .add-check input{accent-color:var(--accent); width:15px; height:15px;}
+
+  /* ---- Merge bar (sticky bottom) ---- */
+  .merge-bar{
+    display:none; position:sticky; bottom:0; left:0; right:0; z-index:40;
+    background:var(--panel); border-top:1px solid var(--line); padding:14px 32px;
+    box-shadow:0 -8px 24px rgba(0,0,0,0.35);
+  }
+  .merge-bar.show{display:block;}
+  .merge-bar-inner{
+    max-width:1180px; margin:0 auto; display:flex; align-items:center; justify-content:space-between; gap:16px; flex-wrap:wrap;
+  }
+  .merge-status{font-size:12.5px; color:var(--muted); display:flex; gap:16px; flex-wrap:wrap;}
+  .merge-status b{color:var(--text); font-weight:650;}
+  .merge-status .ok{color:var(--added);}
+  .merge-status .pending{color:var(--changed);}
+  .merge-btn{
+    background:var(--accent); color:#0b1512; border:none; font-weight:700; font-size:13.5px;
+    padding:11px 22px; border-radius:8px; cursor:pointer; white-space:nowrap;
+  }
+  .merge-btn:disabled{background:var(--panel-2); color:var(--muted); cursor:not-allowed;}
+  .merge-btn:hover:not(:disabled){filter:brightness(1.08);}
+  .merge-btn-group{display:flex; gap:10px; flex-wrap:wrap;}
+  .merge-btn.secondary{
+    background:transparent; color:var(--text); border:1px solid var(--line);
+  }
+  .merge-btn.secondary:disabled{color:var(--muted); border-color:var(--line);}
+  .merge-btn.secondary:hover:not(:disabled){border-color:var(--accent); filter:none;}
+</style>
+</head>
+<body>
+
+<header>
+  <div>
+    <h1><span class="dot"></span>CSV Diff</h1>
+    <p>Compare a Source and New CSV by key — see what changed, what's new, what's gone.</p>
+  </div>
+</header>
+
+<div class="layout">
+
+  <div class="upload-row">
+    <div class="drop" id="dropSource">
+      <div class="drop-label"><span class="tag src">SOURCE</span> Original file</div>
+      <div class="file-btn-row">
+        <label class="file-btn" for="fileSource">Choose file</label>
+        <span class="file-name" id="nameSource">No file selected</span>
+      </div>
+      <input type="file" id="fileSource" accept=".csv">
+      <div class="file-meta" id="metaSource"></div>
+    </div>
+    <div class="drop" id="dropNew">
+      <div class="drop-label"><span class="tag new">NEW</span> Updated file</div>
+      <div class="file-btn-row">
+        <label class="file-btn" for="fileNew">Choose file</label>
+        <span class="file-name" id="nameNew">No file selected</span>
+      </div>
+      <input type="file" id="fileNew" accept=".csv">
+      <div class="file-meta" id="metaNew"></div>
+    </div>
+  </div>
+
+  <div class="key-panel" id="keyPanel">
+    <div class="drop-label">Key column(s) — uniquely identifies a row</div>
+    <div class="key-cols" id="keyCols"></div>
+  </div>
+
+  <div class="key-panel" id="valuePanel">
+    <div class="drop-label">Value column(s) — compared for changes</div>
+    <div class="key-cols" id="valueCols"></div>
+  </div>
+
+  <div class="actions">
+    <button class="run-btn" id="runBtn" disabled>Compare files</button>
+    <button class="clear-btn" id="clearBtn">Clear</button>
+    <span class="hint" id="actionHint">Choose both files to begin.</span>
+  </div>
+
+  <div class="summary" id="summary">
+    <div class="stat added"><div class="n" id="statAdded">0</div><div class="l">Added</div></div>
+    <div class="stat changed"><div class="n" id="statChanged">0</div><div class="l">Changed</div></div>
+    <div class="stat removed"><div class="n" id="statRemoved">0</div><div class="l">Removed</div></div>
+    <div class="stat same"><div class="n" id="statSame">0</div><div class="l">Unchanged</div></div>
+  </div>
+
+  <div class="toolbar" id="toolbar">
+    <div class="tabs" id="tabs">
+      <button class="tab active" data-tab="changed">Changed <span class="cnt" id="tabCntChanged">0</span></button>
+      <button class="tab" data-tab="added">Added <span class="cnt" id="tabCntAdded">0</span></button>
+      <button class="tab" data-tab="removed">Removed <span class="cnt" id="tabCntRemoved">0</span></button>
+    </div>
+    <input class="search" id="search" placeholder="Filter by key or value…">
+    <button class="export-btn" id="exportBtn">Export diff CSV</button>
+  </div>
+
+  <div class="bulk-bar" id="bulkBar"></div>
+
+  <div class="results" id="results">
+    <div class="results-scroll">
+      <table>
+        <thead><tr>
+          <th style="width:70px;">Type</th>
+          <th style="width:220px;">Key</th>
+          <th>Details</th>
+          <th style="width:230px;">Resolution</th>
+        </tr></thead>
+        <tbody id="resultsBody"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="empty-state" id="emptyState" style="display:none;"></div>
+
+</div>
+
+<div class="merge-bar" id="mergeBar">
+  <div class="merge-bar-inner">
+    <div class="merge-status" id="mergeStatus"></div>
+    <div class="merge-btn-group">
+      <button class="merge-btn secondary" id="mergeChangesBtn" disabled>Export changed / added / removed only</button>
+      <button class="merge-btn" id="mergeBtn" disabled>Build full merged file</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-overlay" id="modalOverlay">
+  <div class="modal">
+    <div class="modal-head">
+      <div class="htitle">
+        <span class="badge" id="modalBadge">changed</span>
+        <span class="hkey" id="modalKey"></span>
+      </div>
+      <button class="modal-close" id="modalClose">✕</button>
+    </div>
+    <div class="modal-cols">
+      <div class="modal-col">
+        <div class="modal-col-head left"><span class="tag src">SOURCE</span> Current file <span class="fname" id="modalSourceName"></span></div>
+        <div id="modalLeft"></div>
+      </div>
+      <div class="modal-col">
+        <div class="modal-col-head right"><span class="tag new">NEW</span> Updated file <span class="fname" id="modalNewName"></span></div>
+        <div id="modalRight"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+
+<script>
+(function(){
+  "use strict";
+
+  // ---------- CSV parsing (handles quoted fields, embedded commas/newlines, escaped quotes, CRLF) ----------
+  function parseCSV(text){
+    const rows = [];
+    let row = [];
+    let field = "";
+    let inQuotes = false;
+    let i = 0;
+    const len = text.length;
+    // strip BOM
+    if(text.charCodeAt(0) === 0xFEFF) text = text.slice(1);
+
+    while(i < len){
+      const c = text[i];
+      if(inQuotes){
+        if(c === '"'){
+          if(text[i+1] === '"'){ field += '"'; i += 2; continue; }
+          inQuotes = false; i++; continue;
+        }
+        field += c; i++; continue;
+      } else {
+        if(c === '"'){ inQuotes = true; i++; continue; }
+        if(c === ','){ row.push(field); field = ""; i++; continue; }
+        if(c === '\r'){ i++; continue; }
+        if(c === '\n'){
+          row.push(field); field = "";
+          rows.push(row); row = [];
+          i++; continue;
+        }
+        field += c; i++; continue;
+      }
+    }
+    // last field/row
+    if(field.length > 0 || row.length > 0){
+      row.push(field);
+      rows.push(row);
+    }
+    return rows;
+  }
+
+  function rowsToObjects(rows){
+    // find header row (first non-empty row)
+    let hIdx = 0;
+    while(hIdx < rows.length && rows[hIdx].every(c => c.trim() === "")) hIdx++;
+    const headers = rows[hIdx].map(h => h.trim());
+    const data = [];
+    for(let r = hIdx+1; r < rows.length; r++){
+      const row = rows[r];
+      if(row.every(c => c.trim() === "")) continue; // skip fully blank rows
+      const obj = {};
+      let hasAny = false;
+      for(let c = 0; c < headers.length; c++){
+        const v = row[c] !== undefined ? row[c] : "";
+        obj[headers[c]] = v;
+        if(v.trim() !== "") hasAny = true;
+      }
+      if(hasAny) data.push(obj);
+    }
+    return { headers, data };
+  }
+
+  // ---------- State ----------
+  let sourceParsed = null; // {headers, data}
+  let newParsed = null;
+  let sourceFileName = "";
+  let newFileName = "";
+  let selectedKeyCols = new Set();
+  let selectedValueCols = new Set();
+  let allCommonCols = [];
+  let diffResult = null; // {added:[], removed:[], changed:[], sameCount}
+  let activeTab = "changed";
+
+  const el = id => document.getElementById(id);
+
+  function guessKeyColumns(headers){
+    const lower = headers.map(h => h.toLowerCase());
+    const guesses = [];
+    ["module","key","keyname","id","code","name"].forEach(term => {
+      lower.forEach((h,idx) => {
+        if(h.includes(term) && !guesses.includes(headers[idx])) guesses.push(headers[idx]);
+      });
+    });
+    if(guesses.length) return guesses.slice(0,2);
+    return [headers[0]];
+  }
+
+  function guessValueColumns(cols, keyCols){
+    // default: all common columns that are not key columns and don't look like
+    // metadata (character length, count, id, timestamp-ish helper columns)
+    return cols.filter(h => {
+      if(keyCols.includes(h)) return false;
+      const l = h.toLowerCase();
+      if(l.includes('characterlength') || l.includes('char_length') || l.includes('charlength')) return false;
+      return true;
+    });
+  }
+
+  function readFile(inputEl, nameEl, metaEl, onDone){
+    const f = inputEl.files[0];
+    if(!f) return;
+    nameEl.textContent = f.name;
+    nameEl.title = f.name;
+    const reader = new FileReader();
+    reader.onload = function(e){
+      const rows = parseCSV(e.target.result);
+      const parsed = rowsToObjects(rows);
+      metaEl.textContent = parsed.headers.length + " columns · " + parsed.data.length + " rows";
+      onDone(parsed);
+    };
+    reader.onerror = function(){
+      metaEl.innerHTML = '<span class="error">Could not read file.</span>';
+    };
+    reader.readAsText(f);
+  }
+
+  el('fileSource').addEventListener('change', function(){
+    readFile(this, el('nameSource'), el('metaSource'), function(parsed){
+      sourceParsed = parsed;
+      sourceFileName = this.files[0] ? this.files[0].name : "";
+      afterBothMaybeLoaded();
+    }.bind(this));
+  });
+  el('fileNew').addEventListener('change', function(){
+    readFile(this, el('nameNew'), el('metaNew'), function(parsed){
+      newParsed = parsed;
+      newFileName = this.files[0] ? this.files[0].name : "";
+      afterBothMaybeLoaded();
+    }.bind(this));
+  });
+
+  function afterBothMaybeLoaded(){
+    if(sourceParsed && newParsed){
+      buildKeyPanel();
+      el('runBtn').disabled = false;
+      el('actionHint').textContent = "Ready. Adjust key columns if needed, then compare.";
+    } else {
+      el('actionHint').textContent = "Choose both files to begin.";
+    }
+  }
+
+  function buildKeyPanel(){
+    // union of headers present in both files, preferring New's order
+    const newHeaders = newParsed.headers;
+    const srcSet = new Set(sourceParsed.headers);
+    const common = newHeaders.filter(h => srcSet.has(h));
+    const cols = common.length ? common : newHeaders;
+
+    allCommonCols = cols;
+    const guesses = guessKeyColumns(cols);
+    selectedKeyCols = new Set(guesses);
+
+    const wrap = el('keyCols');
+    wrap.innerHTML = "";
+    cols.forEach(h => {
+      const label = document.createElement('label');
+      label.className = 'chip' + (selectedKeyCols.has(h) ? ' on' : '');
+      label.innerHTML = '<input type="checkbox" ' + (selectedKeyCols.has(h) ? 'checked' : '') + '> ' + escapeHtml(h);
+      const cb = label.querySelector('input');
+      cb.addEventListener('change', function(){
+        if(cb.checked){ selectedKeyCols.add(h); label.classList.add('on'); }
+        else { selectedKeyCols.delete(h); label.classList.remove('on'); }
+        buildValuePanel(true);
+      });
+      wrap.appendChild(label);
+    });
+    el('keyPanel').classList.add('show');
+
+    buildValuePanel(false);
+  }
+
+  function buildValuePanel(preserveSelection){
+    const prevSelected = preserveSelection ? new Set(selectedValueCols) : null;
+    const candidates = allCommonCols.filter(h => !selectedKeyCols.has(h));
+
+    if(preserveSelection){
+      selectedValueCols = new Set(Array.from(prevSelected).filter(h => candidates.includes(h)));
+    } else {
+      selectedValueCols = new Set(guessValueColumns(allCommonCols, Array.from(selectedKeyCols)));
+    }
+
+    const wrap = el('valueCols');
+    wrap.innerHTML = "";
+    candidates.forEach(h => {
+      const label = document.createElement('label');
+      label.className = 'chip' + (selectedValueCols.has(h) ? ' on' : '');
+      label.innerHTML = '<input type="checkbox" ' + (selectedValueCols.has(h) ? 'checked' : '') + '> ' + escapeHtml(h);
+      const cb = label.querySelector('input');
+      cb.addEventListener('change', function(){
+        if(cb.checked){ selectedValueCols.add(h); label.classList.add('on'); }
+        else { selectedValueCols.delete(h); label.classList.remove('on'); }
+      });
+      wrap.appendChild(label);
+    });
+    el('valuePanel').classList.add('show');
+  }
+
+  function buildKey(obj, keyCols){
+    return keyCols.map(k => (obj[k] !== undefined ? obj[k] : "").trim()).join("␟"); // unlikely separator
+  }
+
+  function compare(){
+    const keyCols = Array.from(selectedKeyCols);
+    if(keyCols.length === 0){
+      alert("Select at least one key column.");
+      return;
+    }
+    const compareCols = Array.from(selectedValueCols);
+    if(compareCols.length === 0){
+      alert("Select at least one value column to compare.");
+      return;
+    }
+
+    const srcMap = new Map();
+    sourceParsed.data.forEach(row => {
+      const k = buildKey(row, keyCols);
+      if(k.trim() !== "") srcMap.set(k, row);
+    });
+
+    const newMap = new Map();
+    newParsed.data.forEach(row => {
+      const k = buildKey(row, keyCols);
+      if(k.trim() !== "") newMap.set(k, row);
+    });
+
+    const added = [];
+    const changed = [];
+    const unchanged = [];
+
+    newMap.forEach((row, k) => {
+      if(!srcMap.has(k)){
+        added.push({ key: k, keyCols, row, included: false });
+      } else {
+        const srcRow = srcMap.get(k);
+        const diffs = [];
+        compareCols.forEach(col => {
+          const oldV = (srcRow[col] !== undefined ? srcRow[col] : "").trim();
+          const newV = (row[col] !== undefined ? row[col] : "").trim();
+          if(oldV !== newV){
+            diffs.push({ col, oldV, newV });
+          }
+        });
+        if(diffs.length){
+          const colChoices = {};
+          diffs.forEach(d => { colChoices[d.col] = null; });
+          changed.push({ key: k, keyCols, diffs, srcRow, newRow: row, colChoices });
+        } else {
+          unchanged.push({ key: k, keyCols, row });
+        }
+      }
+    });
+
+    const removed = [];
+    srcMap.forEach((row, k) => {
+      if(!newMap.has(k)){
+        removed.push({ key: k, keyCols, row, action: null });
+      }
+    });
+
+    diffResult = { added, changed, removed, unchanged, sameCount: unchanged.length, keyCols, valueCols: compareCols };
+    renderSummary();
+    renderResults();
+    updateMergeBar();
+  }
+
+  el('runBtn').addEventListener('click', compare);
+
+  function renderSummary(){
+    el('statAdded').textContent = diffResult.added.length;
+    el('statChanged').textContent = diffResult.changed.length;
+    el('statRemoved').textContent = diffResult.removed.length;
+    el('statSame').textContent = diffResult.sameCount;
+    el('summary').classList.add('show');
+    el('toolbar').classList.add('show');
+    el('results').classList.add('show');
+
+    el('tabCntChanged').textContent = diffResult.changed.length;
+    el('tabCntAdded').textContent = diffResult.added.length;
+    el('tabCntRemoved').textContent = diffResult.removed.length;
+  }
+
+  function keyLabel(item){
+    return item.keyCols.map((kc, i) => {
+      const val = item.key.split("␟")[i];
+      return val;
+    }).join(" / ");
+  }
+
+  // ---------- Merge bar ----------
+  function updateMergeBar(){
+    if(!diffResult){ el('mergeBar').classList.remove('show'); return; }
+    el('mergeBar').classList.add('show');
+
+    const totalChanged = diffResult.changed.length;
+    const resolvedChanged = diffResult.changed.filter(item =>
+      item.diffs.every(d => item.colChoices[d.col] !== null)
+    ).length;
+
+    const totalRemoved = diffResult.removed.length;
+    const decidedRemoved = diffResult.removed.filter(item => item.action !== null).length;
+
+    const includedAdded = diffResult.added.filter(item => item.included).length;
+
+    const pendingChanged = totalChanged - resolvedChanged;
+    const pendingRemoved = totalRemoved - decidedRemoved;
+    const allResolved = pendingChanged === 0 && pendingRemoved === 0;
+
+    let statusHtml = '<span>Changed resolved: <b class="' + (pendingChanged === 0 ? 'ok' : 'pending') + '">' + resolvedChanged + ' / ' + totalChanged + '</b></span>';
+    statusHtml += '<span>Removed decided: <b class="' + (pendingRemoved === 0 ? 'ok' : 'pending') + '">' + decidedRemoved + ' / ' + totalRemoved + '</b></span>';
+    statusHtml += '<span>Added selected: <b>' + includedAdded + ' / ' + diffResult.added.length + '</b></span>';
+    if(!allResolved){
+      statusHtml += '<span class="pending">' + (pendingChanged + pendingRemoved) + ' decision' + ((pendingChanged+pendingRemoved) === 1 ? '' : 's') + ' pending</span>';
+    }
+    el('mergeStatus').innerHTML = statusHtml;
+    el('mergeBtn').disabled = !allResolved;
+    el('mergeChangesBtn').disabled = !allResolved;
+  }
+
+  function buildMergedRows(includeUnchanged, tagActions){
+    const newHeaders = newParsed.headers;
+    const srcHeaders = sourceParsed.headers;
+    const extraSrcHeaders = srcHeaders.filter(h => !newHeaders.includes(h));
+    let outHeaders = newHeaders.concat(extraSrcHeaders);
+    if(tagActions) outHeaders = outHeaders.concat(['ChangeType']);
+
+    const rows = [];
+
+    if(includeUnchanged){
+      diffResult.unchanged.forEach(item => {
+        const r = buildOutRow(outHeaders, item.row, null);
+        if(tagActions) r.ChangeType = 'unchanged';
+        rows.push(r);
+      });
+    }
+
+    diffResult.changed.forEach(item => {
+      const base = Object.assign({}, item.newRow);
+      item.diffs.forEach(d => {
+        const choice = item.colChoices[d.col];
+        base[d.col] = choice === 'source' ? item.srcRow[d.col] : item.newRow[d.col];
+      });
+      const r = buildOutRow(outHeaders, base, item.srcRow);
+      if(tagActions) r.ChangeType = 'changed';
+      rows.push(r);
+    });
+
+    diffResult.added.forEach(item => {
+      if(item.included){
+        const r = buildOutRow(outHeaders, item.row, null);
+        if(tagActions) r.ChangeType = 'added';
+        rows.push(r);
+      }
+    });
+
+    diffResult.removed.forEach(item => {
+      if(item.action === 'keep'){
+        const r = buildOutRow(outHeaders, item.row, null);
+        if(tagActions) r.ChangeType = 'removed';
+        rows.push(r);
+      }
+    });
+
+    return { headers: outHeaders, rows };
+  }
+
+  function buildOutRow(outHeaders, primaryRow, fallbackRow){
+    const out = {};
+    outHeaders.forEach(h => {
+      if(primaryRow[h] !== undefined) out[h] = primaryRow[h];
+      else if(fallbackRow && fallbackRow[h] !== undefined) out[h] = fallbackRow[h];
+      else out[h] = "";
+    });
+    return out;
+  }
+
+  el('mergeBtn').addEventListener('click', function(){
+    downloadMerged(buildMergedRows(true, false), 'merged-file.csv');
+  });
+
+  el('mergeChangesBtn').addEventListener('click', function(){
+    downloadMerged(buildMergedRows(false, true), 'changes-only.csv');
+  });
+
+  function downloadMerged(merged, filename){
+    const lines = [merged.headers.map(csvEscape).join(",")];
+    merged.rows.forEach(row => {
+      lines.push(merged.headers.map(h => csvEscape(row[h])).join(","));
+    });
+    const blob = new Blob([lines.join("\r\n")], {type: "text/csv;charset=utf-8;"});
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  }
+
+  function escapeHtml(s){
+    return String(s).replace(/[&<>"']/g, c => ({
+      '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'
+    }[c]));
+  }
+
+  function renderResults(){
+    const body = el('resultsBody');
+    body.innerHTML = "";
+    const q = el('search').value.trim().toLowerCase();
+
+    let list, type;
+    if(activeTab === 'changed'){ list = diffResult.changed; type = 'changed'; }
+    else if(activeTab === 'added'){ list = diffResult.added; type = 'added'; }
+    else { list = diffResult.removed; type = 'removed'; }
+
+    let filtered = list;
+    if(q){
+      filtered = list.filter(item => {
+        const kl = keyLabel(item).toLowerCase();
+        if(kl.includes(q)) return true;
+        if(type === 'changed'){
+          return item.diffs.some(d => d.col.toLowerCase().includes(q) || d.oldV.toLowerCase().includes(q) || d.newV.toLowerCase().includes(q));
+        } else {
+          return Object.values(item.row).some(v => String(v).toLowerCase().includes(q));
+        }
+      });
+    }
+
+    el('emptyState').style.display = filtered.length ? 'none' : 'block';
+    if(!filtered.length){
+      el('emptyState').textContent = q ? "No results match your filter." : "Nothing here.";
+    }
+
+    renderBulkBar(type);
+
+    const frag = document.createDocumentFragment();
+    filtered.forEach(item => {
+      const tr = document.createElement('tr');
+      const badgeTd = document.createElement('td');
+      badgeTd.className = 'badge-cell';
+      badgeTd.innerHTML = '<span class="badge ' + type + '">' + type + '</span>';
+
+      const keyTd = document.createElement('td');
+      keyTd.className = 'key';
+      keyTd.textContent = keyLabel(item);
+
+      const detailTd = document.createElement('td');
+      if(type === 'changed'){
+        detailTd.innerHTML = item.diffs.map(d =>
+          '<div class="diffline"><div class="diffcol">' + escapeHtml(d.col) + '</div>' +
+          '<span class="old-val">' + (escapeHtml(d.oldV) || '<empty>') + '</span>' +
+          '<span class="arrow">→</span>' +
+          '<span class="new-val">' + (escapeHtml(d.newV) || '<empty>') + '</span></div>'
+        ).join('');
+      } else {
+        const cols = diffResult.keyCols && diffResult.valueCols ? diffResult.valueCols : Object.keys(item.row).filter(c => !item.keyCols.includes(c));
+        detailTd.innerHTML = cols.slice(0, 6).map(c =>
+          '<div class="diffline"><div class="diffcol">' + escapeHtml(c) + '</div>' + (escapeHtml(item.row[c]) || '<empty>') + '</div>'
+        ).join('') + (cols.length > 6 ? '<div class="diffcol">+' + (cols.length - 6) + ' more columns…</div>' : '');
+      }
+
+      const resTd = document.createElement('td');
+      resTd.className = 'res-cell';
+      buildResolutionCell(resTd, item, type);
+
+      tr.appendChild(badgeTd);
+      tr.appendChild(keyTd);
+      tr.appendChild(detailTd);
+      tr.appendChild(resTd);
+      tr.addEventListener('click', function(e){
+        if(e.target.closest('.res-cell')) return;
+        openModal(item, type);
+      });
+      frag.appendChild(tr);
+    });
+    body.appendChild(frag);
+  }
+
+  function buildResolutionCell(resTd, item, type){
+    if(type === 'changed'){
+      const rowActions = document.createElement('div');
+      rowActions.className = 'res-row-actions';
+      const allNewBtn = document.createElement('button');
+      allNewBtn.className = 'mini-btn'; allNewBtn.textContent = 'All → New';
+      allNewBtn.addEventListener('click', function(e){
+        e.stopPropagation();
+        item.diffs.forEach(d => item.colChoices[d.col] = 'new');
+        renderResults(); updateMergeBar();
+      });
+      const allSrcBtn = document.createElement('button');
+      allSrcBtn.className = 'mini-btn'; allSrcBtn.textContent = 'All → Source';
+      allSrcBtn.addEventListener('click', function(e){
+        e.stopPropagation();
+        item.diffs.forEach(d => item.colChoices[d.col] = 'source');
+        renderResults(); updateMergeBar();
+      });
+      rowActions.appendChild(allNewBtn);
+      rowActions.appendChild(allSrcBtn);
+      resTd.appendChild(rowActions);
+
+      item.diffs.forEach(d => {
+        const wrap = document.createElement('div');
+        wrap.className = 'col-choice';
+        const choice = item.colChoices[d.col];
+        wrap.innerHTML =
+          '<div class="cc-label">' + escapeHtml(d.col) + '</div>' +
+          '<div class="toggle-pair">' +
+            '<div class="toggle-opt sel-source' + (choice === 'source' ? ' active' : '') + '" data-choice="source">Source</div>' +
+            '<div class="toggle-opt sel-new' + (choice === 'new' ? ' active' : '') + '" data-choice="new">New</div>' +
+          '</div>';
+        wrap.querySelectorAll('.toggle-opt').forEach(opt => {
+          opt.addEventListener('click', function(e){
+            e.stopPropagation();
+            item.colChoices[d.col] = opt.dataset.choice;
+            renderResults(); updateMergeBar();
+          });
+        });
+        resTd.appendChild(wrap);
+      });
+    } else if(type === 'added'){
+      const label = document.createElement('label');
+      label.className = 'add-check';
+      label.innerHTML = '<input type="checkbox" ' + (item.included ? 'checked' : '') + '> Include in merged file';
+      label.querySelector('input').addEventListener('click', function(e){ e.stopPropagation(); });
+      label.querySelector('input').addEventListener('change', function(e){
+        item.included = e.target.checked;
+        updateMergeBar();
+      });
+      resTd.appendChild(label);
+    } else { // removed
+      const wrap = document.createElement('div');
+      wrap.className = 'toggle-pair';
+      wrap.innerHTML =
+        '<div class="toggle-opt sel-keep' + (item.action === 'keep' ? ' active' : '') + '" data-choice="keep">Keep</div>' +
+        '<div class="toggle-opt sel-drop' + (item.action === 'drop' ? ' active' : '') + '" data-choice="drop">Drop</div>';
+      wrap.querySelectorAll('.toggle-opt').forEach(opt => {
+        opt.addEventListener('click', function(e){
+          e.stopPropagation();
+          item.action = opt.dataset.choice;
+          renderResults(); updateMergeBar();
+        });
+      });
+      resTd.appendChild(wrap);
+    }
+  }
+
+  function renderBulkBar(type){
+    const bar = el('bulkBar');
+    bar.innerHTML = "";
+    bar.classList.add('show');
+
+    const label = document.createElement('span');
+    label.className = 'bl-label';
+    label.textContent = 'Bulk:';
+    bar.appendChild(label);
+
+    if(type === 'changed'){
+      addBulkBtn(bar, 'Use New for all', function(){
+        diffResult.changed.forEach(item => item.diffs.forEach(d => item.colChoices[d.col] = 'new'));
+        renderResults(); updateMergeBar();
+      });
+      addBulkBtn(bar, 'Use Source for all', function(){
+        diffResult.changed.forEach(item => item.diffs.forEach(d => item.colChoices[d.col] = 'source'));
+        renderResults(); updateMergeBar();
+      });
+      addBulkBtn(bar, 'Clear selections', function(){
+        diffResult.changed.forEach(item => item.diffs.forEach(d => item.colChoices[d.col] = null));
+        renderResults(); updateMergeBar();
+      }, true);
+    } else if(type === 'added'){
+      addBulkBtn(bar, 'Select all', function(){
+        diffResult.added.forEach(item => item.included = true);
+        renderResults(); updateMergeBar();
+      });
+      addBulkBtn(bar, 'Deselect all', function(){
+        diffResult.added.forEach(item => item.included = false);
+        renderResults(); updateMergeBar();
+      }, true);
+    } else {
+      addBulkBtn(bar, 'Keep all', function(){
+        diffResult.removed.forEach(item => item.action = 'keep');
+        renderResults(); updateMergeBar();
+      });
+      addBulkBtn(bar, 'Drop all', function(){
+        diffResult.removed.forEach(item => item.action = 'drop');
+        renderResults(); updateMergeBar();
+      }, true);
+    }
+  }
+
+  function addBulkBtn(bar, text, handler, danger){
+    const btn = document.createElement('button');
+    btn.className = 'bulk-btn' + (danger ? ' danger' : '');
+    btn.textContent = text;
+    btn.addEventListener('click', handler);
+    bar.appendChild(btn);
+  }
+
+  // ---------- Modal ----------
+  function fieldRow(label, value, cls){
+    const empty = value === undefined || value === null || String(value).trim() === "";
+    return '<div class="field-row' + (cls ? ' ' + cls : '') + (empty ? ' missing' : '') + '">' +
+      '<div class="flabel">' + escapeHtml(label) + '</div>' +
+      '<div class="fval' + (cls === 'diff' ? ' ' + (cls) : '') + '">' + (empty ? '(empty)' : escapeHtml(value)) + '</div>' +
+    '</div>';
+  }
+
+  function openModal(item, type){
+    el('modalBadge').className = 'badge ' + type;
+    el('modalBadge').textContent = type;
+    el('modalKey').textContent = keyLabel(item);
+    el('modalSourceName').textContent = sourceFileName || '(no file)';
+    el('modalSourceName').title = sourceFileName || '';
+    el('modalNewName').textContent = newFileName || '(no file)';
+    el('modalNewName').title = newFileName || '';
+
+    const valueCols = diffResult.valueCols || [];
+    const diffCols = new Set(type === 'changed' ? item.diffs.map(d => d.col) : []);
+
+    let leftHtml = "";
+    let rightHtml = "";
+
+    if(type === 'changed'){
+      valueCols.forEach(col => {
+        const oldV = (item.srcRow[col] !== undefined ? item.srcRow[col] : "").trim();
+        const newV = (item.newRow[col] !== undefined ? item.newRow[col] : "").trim();
+        const isDiff = diffCols.has(col);
+        leftHtml += fieldRowSide(col, oldV, isDiff, 'old');
+        rightHtml += fieldRowSide(col, newV, isDiff, 'new');
+      });
+    } else if(type === 'added'){
+      valueCols.forEach(col => {
+        leftHtml += '<div class="field-row missing"><div class="flabel">' + escapeHtml(col) + '</div><div class="fval">— not present —</div></div>';
+        rightHtml += fieldRowSide(col, (item.row[col] || "").trim(), true, 'new');
+      });
+    } else { // removed
+      valueCols.forEach(col => {
+        leftHtml += fieldRowSide(col, (item.row[col] || "").trim(), true, 'old');
+        rightHtml += '<div class="field-row missing"><div class="flabel">' + escapeHtml(col) + '</div><div class="fval">— not present —</div></div>';
+      });
+    }
+
+    el('modalLeft').innerHTML = leftHtml;
+    el('modalRight').innerHTML = rightHtml;
+    el('modalOverlay').classList.add('show');
+  }
+
+  function fieldRowSide(label, value, isDiff, side){
+    const empty = value === undefined || value === null || String(value).trim() === "";
+    return '<div class="field-row' + (isDiff ? ' diff' : '') + (empty ? ' missing' : '') + '">' +
+      '<div class="flabel">' + escapeHtml(label) + '</div>' +
+      '<div class="fval' + (isDiff ? ' ' + side : '') + '">' + (empty ? '(empty)' : escapeHtml(value)) + '</div>' +
+    '</div>';
+  }
+
+  el('modalClose').addEventListener('click', closeModal);
+  el('modalOverlay').addEventListener('click', function(e){
+    if(e.target === el('modalOverlay')) closeModal();
+  });
+  document.addEventListener('keydown', function(e){
+    if(e.key === 'Escape') closeModal();
+  });
+  function closeModal(){
+    el('modalOverlay').classList.remove('show');
+  }
+
+  // ---------- Clear ----------
+  el('clearBtn').addEventListener('click', function(){
+    sourceParsed = null;
+    newParsed = null;
+    sourceFileName = "";
+    newFileName = "";
+    selectedKeyCols = new Set();
+    selectedValueCols = new Set();
+    allCommonCols = [];
+    diffResult = null;
+    activeTab = 'changed';
+
+    el('fileSource').value = "";
+    el('fileNew').value = "";
+    el('nameSource').textContent = "No file selected";
+    el('nameNew').textContent = "No file selected";
+    el('metaSource').textContent = "";
+    el('metaNew').textContent = "";
+
+    el('keyPanel').classList.remove('show');
+    el('valuePanel').classList.remove('show');
+    el('keyCols').innerHTML = "";
+    el('valueCols').innerHTML = "";
+
+    el('runBtn').disabled = true;
+    el('actionHint').textContent = "Choose both files to begin.";
+
+    el('summary').classList.remove('show');
+    el('toolbar').classList.remove('show');
+    el('results').classList.remove('show');
+    el('resultsBody').innerHTML = "";
+    el('search').value = "";
+    el('emptyState').style.display = 'none';
+
+    document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+    document.querySelector('.tab[data-tab="changed"]').classList.add('active');
+
+    el('bulkBar').classList.remove('show');
+    el('bulkBar').innerHTML = "";
+    el('mergeBar').classList.remove('show');
+    el('mergeStatus').innerHTML = "";
+    el('mergeBtn').disabled = true;
+    el('mergeChangesBtn').disabled = true;
+
+    closeModal();
+  });
+
+  el('tabs').addEventListener('click', function(e){
+    const btn = e.target.closest('.tab');
+    if(!btn) return;
+    document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+    btn.classList.add('active');
+    activeTab = btn.dataset.tab;
+    renderResults();
+  });
+
+  el('search').addEventListener('input', renderResults);
+
+  function csvEscape(v){
+    v = String(v === undefined || v === null ? "" : v);
+    if(/[",\n\r]/.test(v)) return '"' + v.replace(/"/g,'""') + '"';
+    return v;
+  }
+
+  el('exportBtn').addEventListener('click', function(){
+    if(!diffResult) return;
+    const lines = [["Type","Key","Column","OldValue","NewValue"].join(",")];
+    diffResult.changed.forEach(item => {
+      const k = keyLabel(item);
+      item.diffs.forEach(d => {
+        lines.push(["changed", k, d.col, d.oldV, d.newV].map(csvEscape).join(","));
+      });
+    });
+    diffResult.added.forEach(item => {
+      lines.push(["added", keyLabel(item), "", "", ""].map(csvEscape).join(","));
+    });
+    diffResult.removed.forEach(item => {
+      lines.push(["removed", keyLabel(item), "", "", ""].map(csvEscape).join(","));
+    });
+    const blob = new Blob([lines.join("\r\n")], {type: "text/csv;charset=utf-8;"});
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = "csv-diff-result.csv";
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  });
+
+})();
+</script>
+</body>
+</html>
