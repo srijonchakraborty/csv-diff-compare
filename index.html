@@ -294,6 +294,50 @@
   }
   .merge-btn.secondary:disabled{color:var(--muted); border-color:var(--line);}
   .merge-btn.secondary:hover:not(:disabled){border-color:var(--accent); filter:none;}
+  .merge-btn.ghost{
+    background:transparent; color:var(--muted); border:1px solid transparent; padding:11px 6px;
+    font-weight:600;
+  }
+  .merge-btn.ghost:hover{color:var(--text); text-decoration:underline;}
+
+  /* ---- Preview modal ---- */
+  .preview-modal{max-width:1220px; width:95vw;}
+  .preview-head-actions{display:flex; align-items:center; gap:10px; flex-wrap:wrap;}
+  .preview-search{
+    background:var(--panel-2); border:1px solid var(--line); color:var(--text);
+    padding:7px 12px; border-radius:7px; font-size:12px; outline:none; min-width:200px;
+  }
+  .preview-search:focus{border-color:var(--accent);}
+  .preview-count{font-size:12px; color:var(--muted); margin-left:8px; font-weight:500;}
+  .preview-warning{
+    padding:10px 22px; background:var(--changed-bg); color:var(--changed); font-size:12px;
+    border-bottom:1px solid var(--line); display:flex; align-items:center; gap:8px;
+  }
+  .preview-scroll{overflow:auto; max-height:66vh;}
+  #previewTable{width:100%; border-collapse:collapse; font-size:12px;}
+  #previewTable thead th{
+    position:sticky; top:0; background:var(--panel-2); text-align:left; padding:8px 12px;
+    font-size:10px; text-transform:uppercase; letter-spacing:.05em; color:var(--muted);
+    border-bottom:1px solid var(--line); white-space:nowrap; z-index:1;
+  }
+  #previewTable td{
+    padding:7px 12px; border-bottom:1px solid var(--line); max-width:280px; overflow:hidden;
+    text-overflow:ellipsis; white-space:nowrap; color:var(--text);
+  }
+  #previewTable td:hover{white-space:normal; overflow:visible; background:var(--panel-2);}
+  #previewTable tbody tr.row-added td:first-child{box-shadow:inset 3px 0 0 var(--added);}
+  #previewTable tbody tr.row-changed td:first-child{box-shadow:inset 3px 0 0 var(--changed);}
+  #previewTable tbody tr.row-removed td:first-child{box-shadow:inset 3px 0 0 var(--removed);}
+  .pv-type{font-size:9.5px; font-weight:700; text-transform:uppercase; letter-spacing:.04em; padding:2px 6px; border-radius:4px;}
+  .pv-type.added{color:var(--added); background:var(--added-bg);}
+  .pv-type.changed{color:var(--changed); background:var(--changed-bg);}
+  .pv-type.removed{color:var(--removed); background:var(--removed-bg);}
+  .pv-type.unchanged{color:var(--muted); background:var(--panel-2);}
+  .download-btn-primary{
+    background:var(--accent); color:#0b1512; border:none; font-weight:700; font-size:12.5px;
+    padding:8px 16px; border-radius:7px; cursor:pointer; display:flex; align-items:center; gap:6px;
+  }
+  .download-btn-primary:hover{filter:brightness(1.08);}
 </style>
 </head>
 <body>
@@ -390,8 +434,33 @@
   <div class="merge-bar-inner">
     <div class="merge-status" id="mergeStatus"></div>
     <div class="merge-btn-group">
+      <button class="merge-btn ghost" id="previewChangesBtn">Preview changes only</button>
       <button class="merge-btn secondary" id="mergeChangesBtn" disabled>Export changed / added / removed only</button>
+      <!-- <button class="merge-btn ghost" id="previewFullBtn">Preview full file</button> -->
       <button class="merge-btn" id="mergeBtn" disabled>Build full merged file</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-overlay" id="previewOverlay">
+  <div class="modal preview-modal">
+    <div class="modal-head">
+      <div class="htitle">
+        <span class="hkey" id="previewTitle">Preview</span>
+        <span class="preview-count" id="previewCount"></span>
+      </div>
+      <div class="preview-head-actions">
+        <input type="text" class="preview-search" id="previewSearch" placeholder="Filter preview rows…">
+        <button class="download-btn-primary" id="previewDownloadBtn">Download CSV</button>
+        <button class="modal-close" id="previewClose">✕</button>
+      </div>
+    </div>
+    <div class="preview-warning" id="previewWarning" style="display:none;"></div>
+    <div class="preview-scroll">
+      <table id="previewTable">
+        <thead id="previewThead"></thead>
+        <tbody id="previewTbody"></tbody>
+      </table>
     </div>
   </div>
 </div>
@@ -810,11 +879,11 @@
   }
 
   el('mergeBtn').addEventListener('click', function(){
-    downloadMerged(buildMergedRows(true, false), 'merged-file.csv');
+    openPreview(true, false, 'Export Preview — Full Merged File', 'merged-file.csv');
   });
 
   el('mergeChangesBtn').addEventListener('click', function(){
-    downloadMerged(buildMergedRows(false, true), 'changes-only.csv');
+    openPreview(false, true, 'Export Preview — Changed / Added / Removed Only', 'changes-only.csv');
   });
 
   function downloadMerged(merged, filename){
@@ -832,6 +901,143 @@
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
   }
+
+  // ---------- Preview ----------
+  const PREVIEW_ROW_CAP = 500;
+  let currentPreview = null; // { merged, filename }
+
+  function pendingDecisionCount(){
+    if(!diffResult) return 0;
+    const pc = diffResult.changed.filter(item => !item.diffs.every(d => item.colChoices[d.col] !== null)).length;
+    const pr = diffResult.removed.filter(item => item.action === null).length;
+    return pc + pr;
+  }
+
+  function openPreview(includeUnchanged, tagActions, title, filename){
+    if(!diffResult) return;
+    const merged = buildMergedRows(includeUnchanged, tagActions);
+    renderPreviewModal(merged, title, filename);
+  }
+
+  function openDiffPreview(){
+    if(!diffResult) return;
+    const diffData = buildDiffReportRows();
+    renderPreviewModal(diffData, 'Export Preview — Diff CSV', 'csv-diff-result.csv');
+  }
+
+  function buildDiffReportRows(){
+    const headers = ["Type", "Key", "Column", "OldValue", "NewValue"];
+    const rows = [];
+    diffResult.changed.forEach(item => {
+      const k = keyLabel(item);
+      item.diffs.forEach(d => {
+        rows.push({ Type: "changed", Key: k, Column: d.col, OldValue: d.oldV, NewValue: d.newV, ChangeType: "changed" });
+      });
+    });
+    diffResult.added.forEach(item => {
+      rows.push({ Type: "added", Key: keyLabel(item), Column: "", OldValue: "", NewValue: "", ChangeType: "added" });
+    });
+    diffResult.removed.forEach(item => {
+      rows.push({ Type: "removed", Key: keyLabel(item), Column: "", OldValue: "", NewValue: "", ChangeType: "removed" });
+    });
+    return { headers, rows };
+  }
+
+  function renderPreviewModal(merged, title, filename){
+    currentPreview = { merged, filename };
+    el('previewTitle').textContent = title;
+    el('previewDownloadBtn').textContent = 'Download ' + filename;
+    el('previewSearch').value = "";
+
+    const pending = pendingDecisionCount();
+    const warnEl = el('previewWarning');
+    if(pending > 0 && filename !== 'csv-diff-result.csv'){
+      warnEl.style.display = 'flex';
+      warnEl.textContent = '⚠️ ' + pending + ' row decision' + (pending === 1 ? '' : 's') + ' still unresolved — unresolved Changed rows currently show the New value below, and unresolved Removed rows are excluded, until you decide them.';
+    } else {
+      warnEl.style.display = 'none';
+    }
+
+    renderPreviewTable();
+    el('previewOverlay').classList.add('show');
+  }
+
+  function renderPreviewTable(){
+    if(!currentPreview) return;
+    const { merged } = currentPreview;
+    const q = (el('previewSearch').value || "").trim().toLowerCase();
+
+    let rows = merged.rows;
+    if(q){
+      rows = rows.filter(r => {
+        return merged.headers.some(h => String(r[h] || '').toLowerCase().includes(q));
+      });
+    }
+
+    const countText = q
+      ? (rows.length + ' matching / ' + merged.rows.length + ' total rows')
+      : (merged.rows.length + ' row' + (merged.rows.length === 1 ? '' : 's') + ' · ' + merged.headers.length + ' cols');
+    el('previewCount').textContent = countText;
+
+    const thead = el('previewThead');
+    thead.innerHTML = '<tr>' + merged.headers.map(h => '<th>' + escapeHtml(h) + '</th>').join('') + '</tr>';
+
+    const tbody = el('previewTbody');
+    const shown = rows.slice(0, PREVIEW_ROW_CAP);
+    tbody.innerHTML = shown.map(row => {
+      const rowClass = row.ChangeType ? ('row-' + row.ChangeType) : '';
+      return '<tr class="' + rowClass + '">' + merged.headers.map(h => {
+        const v = row[h];
+        if(h === 'ChangeType' || (h === 'Type' && ['changed','added','removed','unchanged'].includes(v))){
+          return '<td><span class="pv-type ' + escapeHtml(v || '') + '">' + escapeHtml(v || '') + '</span></td>';
+        }
+        return '<td title="' + escapeHtml(v) + '">' + (escapeHtml(v) || '') + '</td>';
+      }).join('') + '</tr>';
+    }).join('');
+
+    if(rows.length > PREVIEW_ROW_CAP){
+      const extraNote = document.createElement('tr');
+      const td = document.createElement('td');
+      td.colSpan = merged.headers.length;
+      td.style.textAlign = 'center';
+      td.style.color = 'var(--muted)';
+      td.style.padding = '12px';
+      td.textContent = 'Showing first ' + PREVIEW_ROW_CAP + ' of ' + rows.length + ' rows — download to export the full data (' + merged.rows.length + ' rows).';
+      extraNote.appendChild(td);
+      tbody.appendChild(extraNote);
+    } else if(rows.length === 0){
+      const emptyNote = document.createElement('tr');
+      const td = document.createElement('td');
+      td.colSpan = merged.headers.length;
+      td.style.textAlign = 'center';
+      td.style.color = 'var(--muted)';
+      td.style.padding = '24px';
+      td.textContent = q ? 'No preview rows match "' + escapeHtml(q) + '".' : 'No rows to export.';
+      emptyNote.appendChild(td);
+      tbody.appendChild(emptyNote);
+    }
+  }
+
+  el('previewSearch').addEventListener('input', renderPreviewTable);
+
+  el('previewFullBtn').addEventListener('click', function(){
+    openPreview(true, false, 'Preview — Full Merged File', 'merged-file.csv');
+  });
+  el('previewChangesBtn').addEventListener('click', function(){
+    openPreview(false, true, 'Preview — Changed / Added / Removed Only', 'changes-only.csv');
+  });
+  el('previewDownloadBtn').addEventListener('click', function(){
+    if(currentPreview) downloadMerged(currentPreview.merged, currentPreview.filename);
+  });
+  el('previewClose').addEventListener('click', function(){
+    el('previewOverlay').classList.remove('show');
+  });
+  el('previewOverlay').addEventListener('click', function(e){
+    if(e.target === el('previewOverlay')) el('previewOverlay').classList.remove('show');
+  });
+  document.addEventListener('keydown', function(e){
+    if(e.key === 'Escape') el('previewOverlay').classList.remove('show');
+  });
 
   function escapeHtml(s){
     return String(s).replace(/[&<>"']/g, c => ({
@@ -1146,6 +1352,9 @@
     el('mergeStatus').innerHTML = "";
     el('mergeBtn').disabled = true;
     el('mergeChangesBtn').disabled = true;
+    el('previewOverlay').classList.remove('show');
+    el('previewSearch').value = "";
+    currentPreview = null;
 
     closeModal();
   });
@@ -1168,29 +1377,7 @@
   }
 
   el('exportBtn').addEventListener('click', function(){
-    if(!diffResult) return;
-    const lines = [["Type","Key","Column","OldValue","NewValue"].join(",")];
-    diffResult.changed.forEach(item => {
-      const k = keyLabel(item);
-      item.diffs.forEach(d => {
-        lines.push(["changed", k, d.col, d.oldV, d.newV].map(csvEscape).join(","));
-      });
-    });
-    diffResult.added.forEach(item => {
-      lines.push(["added", keyLabel(item), "", "", ""].map(csvEscape).join(","));
-    });
-    diffResult.removed.forEach(item => {
-      lines.push(["removed", keyLabel(item), "", "", ""].map(csvEscape).join(","));
-    });
-    const blob = new Blob([lines.join("\r\n")], {type: "text/csv;charset=utf-8;"});
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = "csv-diff-result.csv";
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+    openDiffPreview();
   });
 
 })();
