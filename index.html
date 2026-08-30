@@ -1018,25 +1018,38 @@
     }
   }
 
-  el('previewSearch').addEventListener('input', renderPreviewTable);
+  if(el('previewSearch')) el('previewSearch').addEventListener('input', renderPreviewTable);
 
-  el('previewFullBtn').addEventListener('click', function(){
-    openPreview(true, false, 'Preview — Full Merged File', 'merged-file.csv');
-  });
-  el('previewChangesBtn').addEventListener('click', function(){
-    openPreview(false, true, 'Preview — Changed / Added / Removed Only', 'changes-only.csv');
-  });
-  el('previewDownloadBtn').addEventListener('click', function(){
-    if(currentPreview) downloadMerged(currentPreview.merged, currentPreview.filename);
-  });
-  el('previewClose').addEventListener('click', function(){
-    el('previewOverlay').classList.remove('show');
-  });
-  el('previewOverlay').addEventListener('click', function(e){
-    if(e.target === el('previewOverlay')) el('previewOverlay').classList.remove('show');
-  });
+  if(el('previewFullBtn')){
+    el('previewFullBtn').addEventListener('click', function(){
+      openPreview(true, false, 'Preview — Full Merged File', 'merged-file.csv');
+    });
+  }
+  if(el('previewChangesBtn')){
+    el('previewChangesBtn').addEventListener('click', function(){
+      openPreview(false, true, 'Preview — Changed / Added / Removed Only', 'changes-only.csv');
+    });
+  }
+  if(el('previewDownloadBtn')){
+    el('previewDownloadBtn').addEventListener('click', function(){
+      if(currentPreview) downloadMerged(currentPreview.merged, currentPreview.filename);
+    });
+  }
+  if(el('previewClose')){
+    el('previewClose').addEventListener('click', function(){
+      el('previewOverlay').classList.remove('show');
+    });
+  }
+  if(el('previewOverlay')){
+    el('previewOverlay').addEventListener('click', function(e){
+      if(e.target === el('previewOverlay')) el('previewOverlay').classList.remove('show');
+    });
+  }
   document.addEventListener('keydown', function(e){
-    if(e.key === 'Escape') el('previewOverlay').classList.remove('show');
+    if(e.key === 'Escape') {
+      if(el('previewOverlay')) el('previewOverlay').classList.remove('show');
+      closeModal();
+    }
   });
 
   function escapeHtml(s){
