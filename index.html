@@ -85,6 +85,36 @@
   .chip input{accent-color:var(--accent);}
   .chip.on{border-color:var(--accent-dim); background:var(--added-bg); color:var(--text);}
 
+  /* ---- ID Synchronization panel ---- */
+  .id-sync-body{display:flex; flex-direction:column; gap:12px;}
+  .id-sync-toggle{
+    display:flex; align-items:flex-start; gap:9px; cursor:pointer; font-size:12.5px; color:var(--text); line-height:1.45;
+  }
+  .id-sync-toggle input{accent-color:var(--accent); width:16px; height:16px; margin-top:2px; flex-shrink:0;}
+  .id-sync-toggle code{
+    background:var(--panel-2); border:1px solid var(--line); padding:1px 5px; border-radius:4px;
+    font-family:var(--mono); font-size:11.5px; color:var(--accent);
+  }
+  .id-col-selectors{
+    display:flex; gap:14px; flex-wrap:wrap; background:var(--panel-2); padding:10px 14px; border-radius:8px; border:1px solid var(--line);
+  }
+  .id-col-item{display:flex; align-items:center; gap:7px; font-size:12px; color:var(--muted);}
+  .id-col-item select{
+    background:var(--bg); border:1px solid var(--line); color:var(--text); border-radius:6px;
+    padding:5px 9px; font-size:12px; outline:none; font-family:var(--mono); cursor:pointer;
+  }
+  .id-col-item select:focus{border-color:var(--accent);}
+  .id-sync-summary{font-size:12px; color:var(--accent); display:flex; align-items:center; gap:6px; line-height:1.4;}
+  .id-sync-summary code{
+    background:var(--panel-2); border:1px solid var(--line); padding:1px 5px; border-radius:4px;
+    font-family:var(--mono); font-size:11px; color:var(--accent);
+  }
+  .sync-badge{
+    font-size:10px; font-weight:700; text-transform:uppercase; letter-spacing:.05em;
+    padding:2px 7px; border-radius:4px; background:var(--added-bg); color:var(--accent);
+  }
+  .sync-badge.off{background:rgba(226,104,95,0.08); color:var(--removed);}
+
   .actions{display:flex; align-items:center; gap:12px; margin-bottom:24px; flex-wrap:wrap;}
   .run-btn{
     background:var(--accent); color:#0b1512; border:none; font-weight:650; font-size:13.5px;
@@ -382,6 +412,34 @@
     <div class="key-cols" id="valueCols"></div>
   </div>
 
+  <div class="key-panel" id="idSyncPanel">
+    <div class="drop-label" style="display:flex; justify-content:space-between; align-items:center;">
+      <span>ID Synchronization (ModuleId &amp; ItemId)</span>
+      <span class="sync-badge" id="syncStatusBadge">Active</span>
+    </div>
+    <div class="id-sync-body">
+      <label class="id-sync-toggle">
+        <input type="checkbox" id="syncSourceIdsCheck" checked>
+        <span><strong>Sync Source IDs:</strong> If <code>MODULE</code> exists in Source, use Source <code>ModuleId</code>. Preserve Source <code>ItemId</code> for existing keys. For newly added keys, use New <code>ItemId</code> but resolve <code>ModuleId</code> from Source.</span>
+      </label>
+      <div class="id-col-selectors" id="idColSelectors">
+        <div class="id-col-item">
+          <label for="selModuleCol">Module column:</label>
+          <select id="selModuleCol"></select>
+        </div>
+        <div class="id-col-item">
+          <label for="selModuleIdCol">Module ID column:</label>
+          <select id="selModuleIdCol"></select>
+        </div>
+        <div class="id-col-item">
+          <label for="selItemIdCol">Item ID column:</label>
+          <select id="selItemIdCol"></select>
+        </div>
+      </div>
+      <div class="id-sync-summary" id="idSyncSummary"></div>
+    </div>
+  </div>
+
   <div class="actions">
     <button class="run-btn" id="runBtn" disabled>Compare files</button>
     <button class="clear-btn" id="clearBtn">Clear</button>
@@ -577,11 +635,32 @@
     return [headers[0]];
   }
 
+  function findCol(headers, candidates){
+    if(!headers || !headers.length) return "";
+    const clean = s => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+    const cleanCandidates = candidates.map(clean);
+    // 1. Exact match on cleaned string
+    for(const h of headers){
+      if(cleanCandidates.includes(clean(h))) return h;
+    }
+    // 2. Starts with candidate if unambiguous
+    for(const cand of cleanCandidates){
+      for(const h of headers){
+        const ch = clean(h);
+        if(ch === cand || ch.startsWith(cand)) return h;
+      }
+    }
+    return "";
+  }
+
   function guessValueColumns(cols, keyCols){
     // default: all common columns that are not key columns and don't look like
     // metadata (character length, count, id, timestamp-ish helper columns)
+    const detectedModuleIdCol = findCol(cols, ['moduleid', 'module_id', 'modid']);
+    const detectedItemIdCol = findCol(cols, ['itemid', 'item_id']);
     return cols.filter(h => {
       if(keyCols.includes(h)) return false;
+      if(h === detectedModuleIdCol || h === detectedItemIdCol) return false;
       const l = h.toLowerCase();
       if(l.includes('characterlength') || l.includes('char_length') || l.includes('charlength')) return false;
       return true;
@@ -637,12 +716,108 @@
   function afterBothMaybeLoaded(){
     if(sourceParsed && newParsed){
       buildKeyPanel();
+      buildIdSyncPanel();
       el('runBtn').disabled = false;
       el('actionHint').textContent = "Ready. Adjust key columns if needed, then compare.";
     } else {
       el('actionHint').textContent = "Choose both files to begin.";
     }
   }
+
+  function buildIdSyncPanel(){
+    const srcHeaders = sourceParsed ? sourceParsed.headers : [];
+    const newHeaders = newParsed ? newParsed.headers : [];
+    const allHeaders = Array.from(new Set([...srcHeaders, ...newHeaders]));
+
+    const modCol = findCol(srcHeaders, ['module', 'modulename']) || findCol(allHeaders, ['module', 'modulename']);
+    const modIdCol = findCol(srcHeaders, ['moduleid', 'module_id', 'modid']) || findCol(allHeaders, ['moduleid', 'module_id']);
+    const itIdCol = findCol(srcHeaders, ['itemid', 'item_id']) || findCol(allHeaders, ['itemid', 'item_id']);
+
+    function populateSelect(selId, selectedVal){
+      const sel = el(selId);
+      if(!sel) return;
+      sel.innerHTML = '<option value="">(None / Disabled)</option>';
+      allHeaders.forEach(h => {
+        const opt = document.createElement('option');
+        opt.value = h;
+        opt.textContent = h;
+        if(h === selectedVal) opt.selected = true;
+        sel.appendChild(opt);
+      });
+    }
+
+    populateSelect('selModuleCol', modCol);
+    populateSelect('selModuleIdCol', modIdCol);
+    populateSelect('selItemIdCol', itIdCol);
+
+    updateIdSyncSummary();
+    el('idSyncPanel').classList.add('show');
+  }
+
+  function updateIdSyncSummary(){
+    const chk = el('syncSourceIdsCheck');
+    const isChecked = chk ? chk.checked : true;
+    const badge = el('syncStatusBadge');
+    const summary = el('idSyncSummary');
+    const selMod = el('selModuleCol');
+    const selModId = el('selModuleIdCol');
+    const selItId = el('selItemIdCol');
+
+    const modCol = selMod ? selMod.value : '';
+    const modIdCol = selModId ? selModId.value : '';
+    const itIdCol = selItId ? selItId.value : '';
+
+    if(!isChecked){
+      if(badge){ badge.textContent = 'Disabled'; badge.className = 'sync-badge off'; }
+      if(summary){ summary.textContent = 'ID synchronization is turned off. Output will use default merge resolutions.'; summary.style.color = 'var(--muted)'; }
+      return;
+    }
+
+    if(badge){ badge.textContent = 'Active'; badge.className = 'sync-badge'; }
+
+    let uniqueModCount = 0;
+    if(modCol && sourceParsed){
+      const seen = new Set();
+      sourceParsed.data.forEach(r => {
+        const v = (r[modCol] !== undefined ? String(r[modCol]) : '').trim();
+        if(v) seen.add(v.toLowerCase());
+      });
+      uniqueModCount = seen.size;
+    }
+
+    const parts = [];
+    if(modCol && modIdCol){
+      parts.push('<code>' + escapeHtml(modCol) + '</code> &rarr; Source <code>' + escapeHtml(modIdCol) + '</code> (' + uniqueModCount + ' module' + (uniqueModCount === 1 ? '' : 's') + ' mapped)');
+    }
+    if(itIdCol){
+      parts.push('<code>' + escapeHtml(itIdCol) + '</code> preserved from Source for existing keys');
+    }
+
+    if(parts.length){
+      summary.innerHTML = '✓ ' + parts.join(' · ') + '. Added keys use New ItemId + Source ModuleId.';
+      summary.style.color = 'var(--accent)';
+    } else {
+      summary.innerHTML = '<span style="color:var(--changed);">Select columns above to enable ID mapping.</span>';
+    }
+  }
+
+  if(el('syncSourceIdsCheck')){
+    el('syncSourceIdsCheck').addEventListener('change', function(){
+      updateIdSyncSummary();
+      updateMergeBar();
+      if(currentPreview) renderPreviewTable();
+    });
+  }
+  ['selModuleCol', 'selModuleIdCol', 'selItemIdCol'].forEach(id => {
+    const sel = el(id);
+    if(sel){
+      sel.addEventListener('change', function(){
+        updateIdSyncSummary();
+        updateMergeBar();
+        if(currentPreview) renderPreviewTable();
+      });
+    }
+  });
 
   function buildKeyPanel(){
     // union of headers present in both files, preferring New's order
@@ -747,10 +922,19 @@
         });
         if(diffs.length){
           const colChoices = {};
-          diffs.forEach(d => { colChoices[d.col] = null; });
+          const isSyncActive = el('syncSourceIdsCheck') ? el('syncSourceIdsCheck').checked : true;
+          const selItId = el('selItemIdCol') ? el('selItemIdCol').value : '';
+          const selModId = el('selModuleIdCol') ? el('selModuleIdCol').value : '';
+          diffs.forEach(d => {
+            if(isSyncActive && (d.col === selItId || d.col === selModId)){
+              colChoices[d.col] = 'source';
+            } else {
+              colChoices[d.col] = null;
+            }
+          });
           changed.push({ key: k, keyCols, diffs, srcRow, newRow: row, colChoices });
         } else {
-          unchanged.push({ key: k, keyCols, row });
+          unchanged.push({ key: k, keyCols, row, srcRow });
         }
       }
     });
@@ -816,6 +1000,10 @@
     if(!allResolved){
       statusHtml += '<span class="pending">' + (pendingChanged + pendingRemoved) + ' decision' + ((pendingChanged+pendingRemoved) === 1 ? '' : 's') + ' pending</span>';
     }
+    const isSyncActive = el('syncSourceIdsCheck') && el('syncSourceIdsCheck').checked;
+    if(isSyncActive){
+      statusHtml += '<span style="color:var(--accent); font-weight:600;">✓ ID sync active</span>';
+    }
     el('mergeStatus').innerHTML = statusHtml;
     el('mergeBtn').disabled = !allResolved;
     el('mergeChangesBtn').disabled = !allResolved;
@@ -828,11 +1016,102 @@
     let outHeaders = newHeaders.concat(extraSrcHeaders);
     if(tagActions) outHeaders = outHeaders.concat(['ChangeType']);
 
+    const isSyncActive = el('syncSourceIdsCheck') ? el('syncSourceIdsCheck').checked : true;
+    const clean = s => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+
+    const moduleCol = el('selModuleCol') && el('selModuleCol').value ? el('selModuleCol').value : findCol(srcHeaders, ['module', 'modulename']);
+    const moduleIdCol = el('selModuleIdCol') && el('selModuleIdCol').value ? el('selModuleIdCol').value : findCol(srcHeaders, ['moduleid', 'module_id', 'modid']);
+    const itemIdCol = el('selItemIdCol') && el('selItemIdCol').value ? el('selItemIdCol').value : findCol(srcHeaders, ['itemid', 'item_id']);
+
+    // Build map of Source MODULE -> Source ModuleId
+    const sourceModuleMap = new Map();
+    if(moduleCol && moduleIdCol && sourceParsed){
+      sourceParsed.data.forEach(r => {
+        let m = "";
+        if(r[moduleCol] !== undefined) m = String(r[moduleCol]).trim();
+        else {
+          const k = Object.keys(r).find(h => clean(h) === clean(moduleCol));
+          if(k && r[k] !== undefined) m = String(r[k]).trim();
+        }
+
+        let mid = "";
+        if(r[moduleIdCol] !== undefined) mid = String(r[moduleIdCol]).trim();
+        else {
+          const k = Object.keys(r).find(h => clean(h) === clean(moduleIdCol));
+          if(k && r[k] !== undefined) mid = String(r[k]).trim();
+        }
+
+        if(m !== "" && mid !== "" && !sourceModuleMap.has(m.toLowerCase())){
+          sourceModuleMap.set(m.toLowerCase(), mid);
+        }
+      });
+    }
+
+    // Helper to apply ID sync rules to an output row object
+    function applyIdRules(outRow, type, srcRow, newRow){
+      if(!isSyncActive) return;
+
+      // 1. ItemId resolution
+      // If itemid exists for any key in source -> use Source file ItemId.
+      // For new added keys -> use ItemId from updated file.
+      if(itemIdCol){
+        const outItemCol = outHeaders.find(h => clean(h) === clean(itemIdCol)) || itemIdCol;
+        if(outHeaders.includes(outItemCol)){
+          if(type === 'added'){
+            if(newRow){
+              const newK = Object.keys(newRow).find(h => clean(h) === clean(itemIdCol)) || itemIdCol;
+              if(newRow[newK] !== undefined) outRow[outItemCol] = newRow[newK];
+            }
+          } else {
+            if(srcRow){
+              const srcK = Object.keys(srcRow).find(h => clean(h) === clean(itemIdCol)) || itemIdCol;
+              const srcVal = (srcRow[srcK] !== undefined ? String(srcRow[srcK]) : "").trim();
+              if(srcVal !== ""){
+                outRow[outItemCol] = srcRow[srcK];
+              }
+            }
+          }
+        }
+      }
+
+      // 2. ModuleId resolution
+      // If Module exists in the source file -> use module id from the source (via MODULE column lookup).
+      // For new added keys -> Module id should be from Source File if Module exists in Source.
+      if(moduleCol && moduleIdCol){
+        const outModIdCol = outHeaders.find(h => clean(h) === clean(moduleIdCol)) || moduleIdCol;
+        if(outHeaders.includes(outModIdCol)){
+          let rowMod = "";
+          const outModCol = outHeaders.find(h => clean(h) === clean(moduleCol)) || moduleCol;
+          if(outRow[outModCol] !== undefined && String(outRow[outModCol]).trim() !== ""){
+            rowMod = String(outRow[outModCol]).trim();
+          } else if(newRow){
+            const newModK = Object.keys(newRow).find(h => clean(h) === clean(moduleCol));
+            if(newModK && newRow[newModK] !== undefined) rowMod = String(newRow[newModK]).trim();
+          } else if(srcRow){
+            const srcModK = Object.keys(srcRow).find(h => clean(h) === clean(moduleCol));
+            if(srcModK && srcRow[srcModK] !== undefined) rowMod = String(srcRow[srcModK]).trim();
+          }
+
+          if(rowMod !== "" && sourceModuleMap.has(rowMod.toLowerCase())){
+            // Module exists in Source file -> use Source ModuleId
+            outRow[outModIdCol] = sourceModuleMap.get(rowMod.toLowerCase());
+          } else if(type === 'added' || type === 'changed'){
+            // Module brand new -> keep updated file's ModuleId
+            if(newRow){
+              const newModIdK = Object.keys(newRow).find(h => clean(h) === clean(moduleIdCol)) || moduleIdCol;
+              if(newRow[newModIdK] !== undefined) outRow[outModIdCol] = newRow[newModIdK];
+            }
+          }
+        }
+      }
+    }
+
     const rows = [];
 
     if(includeUnchanged){
       diffResult.unchanged.forEach(item => {
-        const r = buildOutRow(outHeaders, item.row, null);
+        const r = buildOutRow(outHeaders, item.row, item.srcRow);
+        applyIdRules(r, 'unchanged', item.srcRow, item.row);
         if(tagActions) r.ChangeType = 'unchanged';
         rows.push(r);
       });
@@ -845,6 +1124,7 @@
         base[d.col] = choice === 'source' ? item.srcRow[d.col] : item.newRow[d.col];
       });
       const r = buildOutRow(outHeaders, base, item.srcRow);
+      applyIdRules(r, 'changed', item.srcRow, item.newRow);
       if(tagActions) r.ChangeType = 'changed';
       rows.push(r);
     });
@@ -852,6 +1132,7 @@
     diffResult.added.forEach(item => {
       if(item.included){
         const r = buildOutRow(outHeaders, item.row, null);
+        applyIdRules(r, 'added', null, item.row);
         if(tagActions) r.ChangeType = 'added';
         rows.push(r);
       }
@@ -860,6 +1141,7 @@
     diffResult.removed.forEach(item => {
       if(item.action === 'keep'){
         const r = buildOutRow(outHeaders, item.row, null);
+        applyIdRules(r, 'removed', item.row, null);
         if(tagActions) r.ChangeType = 'removed';
         rows.push(r);
       }
@@ -974,9 +1256,10 @@
       });
     }
 
+    const isSyncActive = el('syncSourceIdsCheck') && el('syncSourceIdsCheck').checked;
     const countText = q
       ? (rows.length + ' matching / ' + merged.rows.length + ' total rows')
-      : (merged.rows.length + ' row' + (merged.rows.length === 1 ? '' : 's') + ' · ' + merged.headers.length + ' cols');
+      : (merged.rows.length + ' row' + (merged.rows.length === 1 ? '' : 's') + ' · ' + merged.headers.length + ' cols' + (isSyncActive && currentPreview.filename !== 'csv-diff-result.csv' ? ' · Source IDs synced' : ''));
     el('previewCount').textContent = countText;
 
     const thead = el('previewThead');
@@ -1342,6 +1625,12 @@
     el('valuePanel').classList.remove('show');
     el('keyCols').innerHTML = "";
     el('valueCols').innerHTML = "";
+
+    el('idSyncPanel').classList.remove('show');
+    if(el('selModuleCol')) el('selModuleCol').innerHTML = "";
+    if(el('selModuleIdCol')) el('selModuleIdCol').innerHTML = "";
+    if(el('selItemIdCol')) el('selItemIdCol').innerHTML = "";
+    if(el('idSyncSummary')) el('idSyncSummary').innerHTML = "";
 
     el('runBtn').disabled = true;
     el('actionHint').textContent = "Choose both files to begin.";
